@@ -1015,13 +1015,17 @@ fn apply_rect(child: HWND, host: HWND, rect: ViewRect) {
     let cached = WEBVIEW_CHILD.lock().ok().and_then(|g| *g).map(|h| h as HWND);
     let webview = match cached {
         Some(hw) if unsafe { IsWindow(hw) } != 0 => hw,
-        _ => {
-            let found = find_webview_child(host, rect).unwrap_or(host);
-            if let Ok(mut g) = WEBVIEW_CHILD.lock() {
-                *g = Some(found as usize);
+        _ => match find_webview_child(host, rect) {
+            Some(found) => {
+                if let Ok(mut g) = WEBVIEW_CHILD.lock() {
+                    *g = Some(found as usize);
+                }
+                found
             }
-            found
-        }
+            // 没找到子窗口才退回宿主（降级），且**不缓存**宿主——
+            // 否则会永久用错原点、把错位悄悄固化、再也不重试。
+            None => host,
+        },
     };
 
     let mut origin = POINT { x: 0, y: 0 };
