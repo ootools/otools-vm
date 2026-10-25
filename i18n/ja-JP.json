@@ -20,6 +20,7 @@
   "vm.action.pickUnavailable": "システムの選択画面を開けませんでした（{reason}）。入力欄にフルパスを貼り付けられます。",
   "vm.action.pickUnknownReason": "不明なエラー",
   "vm.action.refresh": "更新",
+  "vm.action.releaseInput": "マウスを解放（Ctrl+Alt+G）",
   "vm.action.remove": "削除",
   "vm.action.reset": "リセット",
   "vm.action.resizeDisk": "ディスク拡張",

@@ -538,6 +538,20 @@ fn cmd_detach_view(payload: &Value) -> Result<Value, String> {
     Ok(json!({ "ok": true }))
 }
 
+/// 释放客户机对鼠标/键盘的独占（SDL grab）。
+///
+/// 内嵌画面被点一下就会 grab 输入，指针锁在客户机里出不来（窗口标题会出现
+/// "Press Ctrl-Alt-G to exit grab"），宿主快捷键也被一并吞掉。
+/// 这里给前端一个明确的「放我出去」入口，比让用户猜热键可靠。
+fn cmd_release_input(payload: &Value) -> Result<Value, String> {
+    let id = payload
+        .get("id")
+        .and_then(|value| value.as_str())
+        .filter(|value| !value.trim().is_empty());
+    let released = engine::qemu::release_input(id)?;
+    Ok(json!({ "ok": true, "released": released }))
+}
+
 fn cmd_pick_folder(payload: &Value) -> Result<Value, String> {
     let title = payload
         .get("title")
@@ -1091,6 +1105,7 @@ fn dispatch(method: &str, payload: Value) -> Result<Value, String> {
         "vm_attach_view" => cmd_attach_view(&payload),
         "vm_update_view_rect" => cmd_update_view_rect(&payload),
         "vm_detach_view" => cmd_detach_view(&payload),
+        "vm_release_input" => cmd_release_input(&payload),
         "vm_clone" => cmd_clone(&payload),
         "vm_resize_disk" => cmd_resize_disk(&payload),
         "vm_network_interfaces" => cmd_network_interfaces(),

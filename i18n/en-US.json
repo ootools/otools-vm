@@ -20,6 +20,7 @@
   "vm.action.pickUnavailable": "Could not open the system picker ({reason}). You can paste the full path into the field instead.",
   "vm.action.pickUnknownReason": "unknown error",
   "vm.action.refresh": "Refresh",
+  "vm.action.releaseInput": "Release mouse (Ctrl+Alt+G)",
   "vm.action.remove": "Remove",
   "vm.action.reset": "Reset",
   "vm.action.resizeDisk": "Resize disk",

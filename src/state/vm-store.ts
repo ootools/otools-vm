@@ -141,6 +141,10 @@ async function run(action: () => Promise<unknown>): Promise<boolean> {
 
 const start = (id: string, rect?: ViewRect) => run(() => VmApi.start(id, rect));
 const stop = (id: string) => run(() => VmApi.stop(id));
+// 释放鼠标/键盘独占：点进内嵌画面后指针会被锁在客户机里，
+// 这是给用户「放我出去」的入口。失败必须出声——此刻用户正卡在客户机里，
+// 静默失败等于没救。
+const releaseInput = (id: string) => run(() => VmApi.releaseInput(id));
 const pause = (id: string) => run(() => VmApi.pause(id));
 const resume = (id: string) => run(() => VmApi.resume(id));
 
@@ -385,6 +389,7 @@ export const vmStore = {
   select,
   start,
   stop,
+  releaseInput,
   pause,
   resume,
   saveState,

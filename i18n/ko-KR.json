@@ -20,6 +20,7 @@
   "vm.action.pickUnavailable": "시스템 선택 창을 열 수 없습니다({reason}). 입력란에 전체 경로를 붙여넣을 수 있습니다.",
   "vm.action.pickUnknownReason": "알 수 없는 오류",
   "vm.action.refresh": "새로 고침",
+  "vm.action.releaseInput": "마우스 해제 (Ctrl+Alt+G)",
   "vm.action.remove": "제거",
   "vm.action.reset": "초기화",
   "vm.action.resizeDisk": "디스크 확장",

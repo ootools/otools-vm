@@ -20,6 +20,7 @@
   "vm.action.pickUnavailable": "Не удалось открыть системный диалог ({reason}). Можно вставить полный путь в поле.",
   "vm.action.pickUnknownReason": "неизвестная ошибка",
   "vm.action.refresh": "Обновить",
+  "vm.action.releaseInput": "Освободить мышь (Ctrl+Alt+G)",
   "vm.action.remove": "Убрать",
   "vm.action.reset": "Сбросить",
   "vm.action.resizeDisk": "Расширить диск",

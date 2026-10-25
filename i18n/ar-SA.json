@@ -20,6 +20,7 @@
   "vm.action.pickUnavailable": "تعذر فتح منتقي النظام ({reason}). يمكنك لصق المسار الكامل في الحقل.",
   "vm.action.pickUnknownReason": "خطأ غير معروف",
   "vm.action.refresh": "تحديث",
+  "vm.action.releaseInput": "تحرير الماوس (Ctrl+Alt+G)",
   "vm.action.remove": "إزالة",
   "vm.action.reset": "إعادة تعيين",
   "vm.action.resizeDisk": "توسيع القرص",

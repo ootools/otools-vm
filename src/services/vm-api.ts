@@ -135,6 +135,12 @@ export const VmApi = {
     invokeNative<{ ok: boolean }>('vm_update_view_rect', { id, rect }),
   detachView: (id: string) => invokeNative<{ ok: boolean }>('vm_detach_view', { id }),
 
+  // 释放客户机对鼠标/键盘的独占（SDL grab）。
+  // 点进内嵌画面后指针会被锁在客户机里出不来，窗口标题会出现
+  // "Press Ctrl-Alt-G to exit grab"，宿主快捷键也被一并吞掉。
+  releaseInput: (id: string) =>
+    invokeNative<{ ok: boolean; released: number }>('vm_release_input', { id }),
+
   // 路径选择不放这里：它是「native 优先、宿主 dialog 兜底」的跨平台逻辑，
   // 统一走 `@/sdk/runtime` 的 `pickPath()`，避免出现两套调用方式。
 

@@ -20,6 +20,7 @@
   "vm.action.pickUnavailable": "Der Systemdialog konnte nicht geöffnet werden ({reason}). Sie können den vollständigen Pfad direkt einfügen.",
   "vm.action.pickUnknownReason": "unbekannter Fehler",
   "vm.action.refresh": "Aktualisieren",
+  "vm.action.releaseInput": "Maus freigeben (Strg+Alt+G)",
   "vm.action.remove": "Entfernen",
   "vm.action.reset": "Zurücksetzen",
   "vm.action.resizeDisk": "Festplatte vergrößern",

@@ -2,6 +2,7 @@
 import { computed } from 'vue';
 import { ElMessage } from 'element-plus';
 import {
+  Aim,
   CopyDocument,
   Delete,
   Expand,
@@ -197,6 +198,18 @@ const continueRun = async () => {
         @click="run(() => vmStore.stop(vm.id))"
       >
         {{ t('vm.action.stop') }}
+      </el-button>
+      <!-- 释放鼠标/键盘独占：点进内嵌画面后指针会被锁在客户机里出不来。
+           注意：被完全 grab 时鼠标压根点不到宿主按钮，所以文案里直接把热键
+           写出来——用户照着按 Ctrl+Alt+G 就能脱身，不一定非要点这里。 -->
+      <el-button
+        v-if="canStop"
+        size="small"
+        :icon="Aim"
+        :title="t('vm.action.releaseInput')"
+        @click="run(() => vmStore.releaseInput(vm.id))"
+      >
+        {{ t('vm.action.releaseInput') }}
       </el-button>
       <el-button
         size="small"

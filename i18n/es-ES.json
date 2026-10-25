@@ -20,6 +20,7 @@
   "vm.action.pickUnavailable": "No se pudo abrir el selector del sistema ({reason}). Puede pegar la ruta completa en el campo.",
   "vm.action.pickUnknownReason": "error desconocido",
   "vm.action.refresh": "Actualizar",
+  "vm.action.releaseInput": "Liberar ratón (Ctrl+Alt+G)",
   "vm.action.remove": "Quitar",
   "vm.action.reset": "Restablecer",
   "vm.action.resizeDisk": "Ampliar disco",

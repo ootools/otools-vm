@@ -20,6 +20,7 @@
   "vm.action.pickUnavailable": "打不开系统选择面板（{reason}）。可以直接在输入框粘贴完整路径。",
   "vm.action.pickUnknownReason": "未知错误",
   "vm.action.refresh": "刷新",
+  "vm.action.releaseInput": "释放鼠标（Ctrl+Alt+G）",
   "vm.action.remove": "移除",
   "vm.action.reset": "恢复默认",
   "vm.action.resizeDisk": "扩容磁盘",
