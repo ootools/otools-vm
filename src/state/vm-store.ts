@@ -130,6 +130,9 @@ async function run(action: () => Promise<unknown>): Promise<boolean> {
     return true;
   } catch (error) {
     state.lastActionError = error instanceof Error ? error.message : String(error);
+    // 打一份到 console：调用方若忘了弹提示（历史上启动按钮就吞过），
+    // 至少开发侧能拿到堆栈，不至于完全黑盒。
+    console.error('[vm-store] action failed:', error);
     return false;
   } finally {
     state.busy = false;

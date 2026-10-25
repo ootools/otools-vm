@@ -26,6 +26,18 @@ const emit = defineEmits<{
 
 const busy = computed(() => vmStore.state.busy || isBusyState(props.vm.state));
 const canStart = computed(() => props.vm.state === 'stopped' || props.vm.state === 'error');
+/**
+ * 引擎不可用（QEMU 没装 / VZ 没拿到虚拟化权限等）时，启动按钮变灰并给出原因。
+ * 否则用户点下去只会撞到「启动失败」——而失败信息若被吞，看起来就是「没反应」。
+ * 直接禁用 + 提示，把「为什么起不来」摆在按钮上，比等点击才暴露友好得多。
+ */
+const startDisabled = computed(() => !vmStore.engineReady);
+const startTitle = computed(() => {
+  if (startDisabled.value) {
+    return vmStore.state.engine?.reason || t('vm.engine.unavailable');
+  }
+  return '';
+});
 const canStop = computed(
   () => props.vm.state === 'running' || props.vm.state === 'paused' || props.vm.state === 'pausing',
 );
@@ -78,8 +90,19 @@ const suspendTitle = computed(() => {
   return t('vm.snapshot.saveHint');
 });
 
+/**
+ * 启动 / 关机这类「一步到位」的操作。
+ *
+ * 必须消费 `vmStore.start/stop` 的返回值：store 内部把异常吞进
+ * `lastActionError` 并返回 `false`，若这里不弹提示，失败就表现为
+ * 「点了没反应」——之前用户报的「点启动一点反应没有」就是这么来的。
+ * 挂起 / 继续因为本身是异步链，已经各自弹了提示，这里只补启动 / 关机。
+ */
 const run = async (action: () => Promise<boolean>) => {
-  await action();
+  const ok = await action();
+  if (!ok) {
+    ElMessage.error(vmStore.state.lastActionError || t('vm.error.action'));
+  }
 };
 
 /**
@@ -136,6 +159,8 @@ const continueRun = async () => {
         size="small"
         :icon="VideoPlay"
         :loading="busy"
+        :disabled="startDisabled"
+        :title="startTitle"
         @click="run(() => vmStore.start(vm.id))"
       >
         {{ t('vm.action.start') }}
