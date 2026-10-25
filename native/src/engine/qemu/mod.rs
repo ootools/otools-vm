@@ -49,6 +49,21 @@ fn with_children<R>(work: impl FnOnce(&mut HashMap<String, ManagedVm>) -> R) -> 
     work(map)
 }
 
+/// 去掉路径里可能误存的包围双引号与首尾空白。
+///
+/// 旧数据 / 用户手填路径时偶尔会把整条路径用双引号包一层
+/// （如 `"D:\foo.iso"`），直接喂给 QEMU 的 `-drive file=...` 会变成
+/// `file="D:\foo.iso"`，引号被当成文件名一部分，导致找不到文件。
+/// 各平台路径本身都不允许出现 `"`，所以无条件剥掉包围引号是安全的。
+fn sanitize_path(path: &str) -> String {
+    let trimmed = path.trim();
+    let mut out = trimmed.to_string();
+    if out.starts_with('"') && out.ends_with('"') && out.len() >= 2 {
+        out = out[1..out.len() - 1].trim().to_string();
+    }
+    out
+}
+
 /// 在回环上挑一个空闲端口，交给 QEMU 的 -monitor tcp:... 用。
 fn free_localhost_port() -> u16 {
     std::net::TcpListener::bind("127.0.0.1:0")
@@ -75,6 +90,38 @@ fn send_monitor_command(port: u16, command: &str) -> bool {
         std::thread::sleep(Duration::from_millis(100));
     }
     false
+}
+
+/// 自动「按任意键从光盘启动」。
+///
+/// Windows 安装 ISO 的 UEFI 启动会卡在 "Press any key to boot from CD or DVD"
+/// 5 秒提示：没人按键就掉到 PXE/HTTP 启动落空、再回到固件循环，用户看到的就是
+/// 「启动不了」（BdsDxe 报 DVD Time out）。这里在 VM 启动后的头几秒里经 HMP
+/// monitor 发几次 `sendkey`，把提示顶掉，客户机直接进安装盘。
+///
+/// 用 monitor（HMP）注入而不是 synthetic 键盘消息：既不依赖窗口焦点，也不受
+/// SDL 输入捕获影响，稳定可靠。错过的窗口很短（≤5s），所以每 1 秒发一次、
+/// 共覆盖约 6 秒，命中即可；落在提示之后的按键只是进客户机的一记无害输入。
+fn spawn_boot_key_helper(monitor_port: u16) {
+    if monitor_port == 0 {
+        return;
+    }
+    std::thread::spawn(move || {
+        for i in 0..6 {
+            // monitor 刚起来可能还没监听；send_monitor_command 自带重试。
+            send_monitor_command(monitor_port, "sendkey ret\n");
+            if i >= 5 {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(1000));
+        }
+        trace_boot_key(monitor_port);
+    });
+}
+
+/// 仅记录一次调试信息，确认 boot key 助手已派发（不依赖 stderr 可见性）。
+fn trace_boot_key(port: u16) {
+    eprintln!("[vm] boot key 助手已完成（monitor:{port}），用于顶掉光盘启动提示");
 }
 
 /// 优雅关机：经 monitor 发 ACPI 电源键（system_powerdown），等客户机自行退出；
@@ -289,14 +336,37 @@ fn ovmf_candidates(arch: &str) -> Vec<String> {
             "/usr/local/share/qemu/edk2-aarch64-code.fd".to_string(),
         ]);
     } else {
+        // 新版 QEMU（2024 起的 9.x/10.x）把固件平铺到 share/ 下，文件名为
+        // `edk2-x86_64-code.fd`（非安全启动）与 `edk2-x86_64-secure-code.fd`；
+        // 旧版则在 share/edk2-ovmf/x64/ 或 share/OVMF/ 下叫 OVMF_CODE.4m.fd。
+        // 两类都要认，且新版优先——否则装了新版 QEMU 却起不来 UEFI 虚机。
+        //
+        // 顺带认一下「一键获取」装到插件数据目录的情况（install_root/share/...），
+        // 虽然现在用户多走 winget 落到 Program Files，但路径一旦漂移就又变哑炮。
+        let install_root = install::install_root();
         paths.extend([
+            "C:/Program Files/qemu/share/edk2-x86_64-code.fd".to_string(),
+            "C:/Program Files/qemu/share/edk2-x86_64-secure-code.fd".to_string(),
             "C:/Program Files/qemu/share/edk2-ovmf/x64/OVMF_CODE.4m.fd".to_string(),
             "C:/Program Files/qemu/share/OVMF/OVMF_CODE.4m.fd".to_string(),
             "C:/Program Files/qemu/share/edk2/x64/OVMF_CODE.4m.fd".to_string(),
+            install_root
+                .join("share/edk2-x86_64-code.fd")
+                .to_string_lossy()
+                .to_string(),
+            install_root
+                .join("share/edk2-x86_64-secure-code.fd")
+                .to_string_lossy()
+                .to_string(),
+            install_root
+                .join("share/edk2-ovmf/x64/OVMF_CODE.4m.fd")
+                .to_string_lossy()
+                .to_string(),
             "/usr/share/OVMF/OVMF_CODE.4m.fd".to_string(),
             "/usr/share/edk2/x64/OVMF_CODE.4m.fd".to_string(),
             "/usr/share/edk2-ovmf/x64/OVMF_CODE.4m.fd".to_string(),
             "/usr/share/qemu/edk2-x86_64-code.fd".to_string(),
+            "/usr/share/qemu/edk2-x86_64-secure-code.fd".to_string(),
             "/opt/homebrew/share/qemu/edk2-x86_64-code.fd".to_string(),
             "/usr/local/share/qemu/edk2-x86_64-code.fd".to_string(),
         ]);
@@ -443,10 +513,18 @@ impl QemuEngine {
             args.push("-cpu".into());
             args.push("host".into());
         }
-        // UEFI 固件（OVMF）：Windows 11 等需要；仅在解析到路径时覆盖默认 BIOS。
+        // UEFI 固件（OVMF）：Windows 11 等需要；仅在解析到路径时启用。
+        //
+        // 必须用 pflash 而不是 `-bios`：新版 QEMU 随附的 edk2-x86_64-code.fd 是
+        // pflash 格式映像，`-bios` 会报 `could not load PC BIOS` 直接起不来。
+        // 旧版 OVMF_CODE.fd 同样推荐走 pflash，所以统一用 pflash 最稳妥。
+        // 只读 code 即可启动；NVRAM 用固件内置默认（断电不持久，但不影响开机）。
         if let Some(ovmf) = ovmf {
-            args.push("-bios".into());
-            args.push(ovmf.to_string());
+            args.push("-drive".into());
+            args.push(format!(
+                "if=pflash,format=raw,readonly=on,file={}",
+                sanitize_path(ovmf)
+            ));
         }
         args.push("-smp".into());
         args.push(spec.cpus.to_string());
@@ -464,7 +542,7 @@ impl QemuEngine {
                 args.push("-drive".into());
                 args.push(format!(
                     "if=none,id=sysdisk,format=raw,cache=writethrough,file={}",
-                    spec.disk_path
+                    sanitize_path(&spec.disk_path)
                 ));
                 args.push("-device".into());
                 args.push(format!(
@@ -477,13 +555,13 @@ impl QemuEngine {
                 args.push("-drive".into());
                 args.push(format!(
                     "file={},if=virtio,format=raw,cache=writethrough",
-                    spec.disk_path
+                    sanitize_path(&spec.disk_path)
                 ));
             }
         }
 
         // 安装介质。配了启动顺序时同样展开成长格式以携带 bootindex。
-        if let Some(installer) = spec.installer_path.as_deref() {
+        if let Some(installer) = spec.installer_path.as_deref().map(sanitize_path) {
             if !installer.trim().is_empty() {
                 match boot_index(spec, BOOT_CDROM) {
                     Some(index) => {
@@ -509,7 +587,7 @@ impl QemuEngine {
         }
 
         // VirtIO 驱动 ISO（virtio-win 等）：以 IDE 光盘附加，Windows 安装「加载驱动」可直接读取。
-        if let Some(iso) = spec.driver_iso.as_deref() {
+        if let Some(iso) = spec.driver_iso.as_deref().map(sanitize_path) {
             if !iso.trim().is_empty() {
                 args.push("-drive".into());
                 args.push(format!("file={},if=ide,media=cdrom,readonly=on", iso));
@@ -522,7 +600,7 @@ impl QemuEngine {
         // 不指定 bus：QEMU 会挂到机器默认的 USB 总线上，与 usb-kbd / usb-tablet 同一条。
         // 万一宿主 QEMU 没编译 USB 支持，QEMU 会明确报 "No 'USB' bus found"，
         // 比静默不出现要好。
-        if let Some(media) = spec.usb_media.as_deref() {
+        if let Some(media) = spec.usb_media.as_deref().map(sanitize_path) {
             if !media.trim().is_empty() {
                 args.push("-drive".into());
                 args.push(format!("if=none,id=usbmedia,format=raw,file={}", media));
@@ -554,6 +632,13 @@ impl QemuEngine {
         }
         args.push(net_device);
 
+        // USB 控制器：q35 等机器默认不带 USB 总线，必须先建控制器，
+        // 否则后面的 usb-kbd / usb-tablet / usb-storage 会因找不到 usb-bus 直接退出
+        // （报错 "No 'usb-bus' bus found for device 'usb-kbd'"）。
+        // qemu-xhci 是跨平台通用的 XHCI 控制器，自动提供 usb-bus。
+        args.push("-device".into());
+        args.push("qemu-xhci".into());
+
         // 显示与输入
         args.push("-device".into());
         args.push("virtio-gpu-pci".into());
@@ -583,7 +668,7 @@ impl QemuEngine {
         {
             let mut opts = format!(
                 "local,path={},mount_tag={},security_model=none,multidevs=remap",
-                dir.host_path, dir.mount_tag
+                sanitize_path(&dir.host_path), dir.mount_tag
             );
             if dir.read_only {
                 opts.push_str(",readonly=on");
@@ -634,6 +719,16 @@ impl QemuEngine {
             args.push("-monitor".into());
             args.push(format!("tcp:127.0.0.1:{},server,nowait", monitor_port));
         }
+
+        // 显式关掉 serial/parallel：不配时 QEMU 会把它们默认成 vc（虚拟控制台），
+        // 而 SDL 后端会为每个 vc 各开一个窗口——于是同一台机器同时挂着
+        // 「VGA 画面 + serial0 + parallel0」好几个窗口（实测窗口标题后缀
+        // -0/-1/-2/-3 就是这么来的），悬浮层挑选画面窗口时会被空控制台干扰。
+        // 桌面虚拟机用不到串口/并口，直接关掉。真需要串口调试时再做成配置项。
+        args.push("-serial".into());
+        args.push("none".into());
+        args.push("-parallel".into());
+        args.push("none".into());
 
         args.push("-display".into());
         args.push(Self::display_arg().into());
@@ -761,8 +856,8 @@ impl Engine for QemuEngine {
             return Err(self.info().reason);
         }
         spec.validate()?;
-        if !std::path::Path::new(&spec.disk_path).exists() {
-            return Err(format!("系统盘不存在：{}", spec.disk_path));
+        if !std::path::Path::new(&sanitize_path(&spec.disk_path)).exists() {
+            return Err(format!("系统盘不存在：{}", sanitize_path(&spec.disk_path)));
         }
 
         let mut running = false;
@@ -832,6 +927,17 @@ impl Engine for QemuEngine {
 
         let mut command = crate::process::command(&self.binary);
         command.args(&args).stdin(Stdio::null());
+        // Windows：SDL 默认用 D3D flip-model 渲染器，而 flip-model 交换链无法往
+        // WS_CHILD 子窗口里呈现 —— 我们 SetParent 进宿主后画面全黑，摘回顶层窗口
+        // 立刻恢复（2026-10-25 桌面摆窗实验证实：同一块窗口，桌面上有完整启动
+        // 日志，挂进宿主就纯黑）。强制软件渲染：CPU 位块传输不经过交换链，
+        // 子窗口照样能画。SDL2 读 SDL_RENDER_DRIVER，SDL3 读
+        // SDL_VIDEO_RENDER_DRIVER，两个都设上。
+        #[cfg(target_os = "windows")]
+        {
+            command.env("SDL_RENDER_DRIVER", "software");
+            command.env("SDL_VIDEO_RENDER_DRIVER", "software");
+        }
         if let Some(file) = log {
             let cloned = file.try_clone().ok();
             command.stdout(file);
@@ -864,7 +970,10 @@ impl Engine for QemuEngine {
         #[cfg(target_os = "windows")]
         {
             let pid = child.id();
-            std::thread::spawn(move || embed::hide_until_attached(pid));
+            // 把虚拟机名一起带给隐藏逻辑：`-name` 让 QEMU 窗口标题里带这个名字，
+            // 万一按 pid 匹配不到窗口（QEMU 把窗口建在子进程里等），还能按标题兜底。
+            let name = spec.name.clone();
+            std::thread::spawn(move || embed::hide_until_attached(pid, &name));
         }
 
         with_children(|children| {
@@ -878,6 +987,19 @@ impl Engine for QemuEngine {
                 },
             );
         });
+
+        // 配了安装 ISO：启动后头几秒自动「按任意键从光盘启动」，否则客户机卡在
+        // "Press any key to boot from CD or DVD" 提示、掉到 PXE 无限循环（表现即
+        // 「启动不了」）。用 monitor 注入，不依赖窗口焦点。
+        if spec
+            .installer_path
+            .as_deref()
+            .map(|p| !p.trim().is_empty())
+            .unwrap_or(false)
+        {
+            spawn_boot_key_helper(monitor_port);
+        }
+
         // 起成功后探一次实际加速器，供前端在跑 TCG 软件模拟时提示开启硬件加速。
         if monitor_port != 0 {
             if let Some(accel) = detect_active_accel(monitor_port) {
@@ -953,7 +1075,7 @@ impl Engine for QemuEngine {
             let Some(pid) = pid_child else {
                 return Err("虚拟机未在运行，无法挂载画面".to_string());
             };
-            return embed::attach_by_pid(pid, rect);
+            return embed::attach_by_pid(pid, &spec.name, rect);
         }
         #[cfg(not(target_os = "windows"))]
         {
@@ -997,4 +1119,108 @@ impl Engine for QemuEngine {
 #[allow(dead_code)]
 fn guest_is_linux(spec: &VmSpec) -> bool {
     matches!(spec.os, GuestOs::Linux)
+}
+
+#[cfg(test)]
+mod build_args_probe_tests {
+    use super::*;
+    use crate::model::{GuestOs, NetworkMode, VmSpec};
+
+    // 运行时验证 `build_args` 真正拼出的命令行：绕过二进制字符串布局的干扰，
+    // 直接确认 q35 机器上 USB 控制器 / 输入设备 / 显示设备都进了参数。
+    #[test]
+    fn build_args_includes_usb_controller_and_devices() {
+        let spec = VmSpec {
+            id: "vm-probe".to_string(),
+            name: "probe".to_string(),
+            os: GuestOs::Windows,
+            arch: "x86_64".to_string(),
+            cpus: 2,
+            memory_mb: 2048,
+            disk_path: "C:/vm/probe.raw".to_string(),
+            disk_size_gb: 40,
+            installer_path: Some("C:/iso/probe.iso".to_string()),
+            firmware: "uefi".to_string(),
+            firmware_path: None,
+            driver_iso: None,
+            virtiofsd_path: None,
+            network: NetworkMode::Nat,
+            network_iface: None,
+            boot_order: Vec::new(),
+            usb_media: None,
+            port_forwards: Vec::new(),
+            shared_dirs: Vec::new(),
+            clipboard: true,
+            auto_resize: true,
+            audio: true,
+            rosetta: false,
+            display_width: 1280,
+            display_height: 800,
+            notes: String::new(),
+            created_at: 0,
+        };
+        let engine = QemuEngine::create_or_noop("probe".into());
+        let args = engine.build_args(&spec, 0, Some("C:/dummy.fd"));
+        let joined = args.join(" ");
+        println!("[PROBE build_args] {}", joined);
+        assert!(joined.contains("qemu-xhci"), "missing qemu-xhci in: {}", joined);
+        assert!(joined.contains("usb-kbd"), "missing usb-kbd in: {}", joined);
+        assert!(joined.contains("usb-tablet"), "missing usb-tablet in: {}", joined);
+        assert!(
+            joined.contains("virtio-gpu-pci"),
+            "missing virtio-gpu-pci in: {}",
+            joined
+        );
+        // qemu-xhci 必须在 usb-kbd / usb-tablet 之前，否则仍会 "No 'usb-bus' bus found"。
+        let xhci = joined.find("qemu-xhci").unwrap();
+        let kbd = joined.find("usb-kbd").unwrap();
+        let tablet = joined.find("usb-tablet").unwrap();
+        assert!(xhci < kbd && xhci < tablet, "xhci must precede usb devices");
+    }
+
+    // 复现「WW11」虚拟机的 bug：installerPath 存成了 "\"D:\\foo.iso\""，
+    // 路径整体被双引号包了一层，直接喂给 QEMU 会变成 file="D:\foo.iso" 找不到文件。
+    // 验证 sanitize_path 把包围引号剥掉，命令行里出现干净的 file=D:/iso/quote.iso。
+    #[test]
+    fn build_args_strips_quoted_installer_path() {
+        let spec = VmSpec {
+            id: "vm-quote".to_string(),
+            name: "quote".to_string(),
+            os: GuestOs::Windows,
+            arch: "x86_64".to_string(),
+            cpus: 2,
+            memory_mb: 2048,
+            disk_path: "C:/vm/quote.raw".to_string(),
+            disk_size_gb: 40,
+            installer_path: Some("\"D:/iso/quote.iso\"".to_string()),
+            firmware: "uefi".to_string(),
+            firmware_path: None,
+            driver_iso: None,
+            virtiofsd_path: None,
+            network: NetworkMode::Nat,
+            network_iface: None,
+            boot_order: Vec::new(),
+            usb_media: None,
+            port_forwards: Vec::new(),
+            shared_dirs: Vec::new(),
+            clipboard: true,
+            auto_resize: true,
+            audio: true,
+            rosetta: false,
+            display_width: 1280,
+            display_height: 800,
+            notes: String::new(),
+            created_at: 0,
+        };
+        let engine = QemuEngine::create_or_noop("quote".into());
+        let args = engine.build_args(&spec, 0, Some("C:/dummy.fd"));
+        let joined = args.join(" ");
+        println!("[PROBE quoted installer] {}", joined);
+        assert!(!joined.contains("\"D:"), "quotes must be stripped: {}", joined);
+        assert!(
+            joined.contains("file=D:/iso/quote.iso"),
+            "clean installer path expected: {}",
+            joined
+        );
+    }
 }
