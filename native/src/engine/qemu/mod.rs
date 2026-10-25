@@ -107,13 +107,14 @@ fn spawn_boot_key_helper(monitor_port: u16) {
         return;
     }
     std::thread::spawn(move || {
-        for i in 0..6 {
+        // 覆盖「固件初始化 → 读 ISO → 弹出 Press any key」的整段时间。
+        // 实测 OVMF 加 Windows ISO 常常要十几秒才走到提示，原来只发 6 秒
+        // 会整个错过窗口，表现同样是「启动不了 / 进不了安装页面」。
+        // 这里发满约 15 秒（25 × 600ms），覆盖到提示出现并被顶掉为止。
+        for _ in 0..25 {
             // monitor 刚起来可能还没监听；send_monitor_command 自带重试。
             send_monitor_command(monitor_port, "sendkey ret\n");
-            if i >= 5 {
-                break;
-            }
-            std::thread::sleep(std::time::Duration::from_millis(1000));
+            std::thread::sleep(std::time::Duration::from_millis(600));
         }
         trace_boot_key(monitor_port);
     });
@@ -122,6 +123,52 @@ fn spawn_boot_key_helper(monitor_port: u16) {
 /// 仅记录一次调试信息，确认 boot key 助手已派发（不依赖 stderr 可见性）。
 fn trace_boot_key(port: u16) {
     eprintln!("[vm] boot key 助手已完成（monitor:{port}），用于顶掉光盘启动提示");
+}
+
+/// 释放 QEMU 对鼠标/键盘的独占（SDL grab）。
+///
+/// 点击内嵌画面后 SDL 会 grab 输入，窗口标题变成
+/// "… - Press Ctrl-Alt-G to exit grab"，此时指针被锁在客户机里出不来，
+/// 宿主侧快捷键也被一并吞掉——用户看到的就是「鼠标点击进去无法逃逸」。
+///
+/// 经 monitor 注入 Ctrl-Alt-G 释放：既不依赖窗口焦点，也不受宿主快捷键
+/// 被客户机吞掉的影响，是这个后端唯一可靠的释放通道。
+///
+/// `id` 为 None 时对所有运行中的虚拟机释放。返回成功释放的台数。
+pub fn release_input(id: Option<&str>) -> Result<usize, String> {
+    // 先在锁内把端口抄出来，锁外再发命令：send_monitor_command 会阻塞重试，
+    // 不该一直占着 CHILDREN 的锁。
+    let targets: Vec<(String, u16)> = with_children(|map| {
+        map.iter()
+            .filter(|(key, _)| match id {
+                Some(want) => key.as_str() == want,
+                None => true,
+            })
+            .map(|(key, vm)| (key.clone(), vm.monitor_port))
+            .collect()
+    });
+
+    let mut released = 0usize;
+    let mut failures: Vec<String> = Vec::new();
+    for (key, port) in targets {
+        if port == 0 {
+            failures.push(format!("{key} 未启用 monitor"));
+            continue;
+        }
+        if send_monitor_command(port, "sendkey ctrl-alt-g\n") {
+            released += 1;
+        } else {
+            failures.push(format!("{key} 的 monitor 连不上"));
+        }
+    }
+
+    if released > 0 {
+        Ok(released)
+    } else if failures.is_empty() {
+        Err("当前没有运行中的虚拟机".to_string())
+    } else {
+        Err(failures.join("；"))
+    }
 }
 
 /// 优雅关机：经 monitor 发 ACPI 电源键（system_powerdown），等客户机自行退出；
@@ -318,10 +365,74 @@ fn virtio_blk_device() -> &'static str {
 /// **不能同时用 -boot order=**：QEMU 文档明确说两者混用是未定义行为，
 /// 固件很可能不从预期设备启动。所以这里只走 bootindex 一条路。
 fn boot_index(spec: &VmSpec, device: &str) -> Option<usize> {
-    spec.boot_order
+    effective_boot_order(spec)
         .iter()
         .position(|entry| entry == device)
         .map(|position| position + 1)
+}
+
+/// 系统盘是否还是「空的」——既没有 MBR 签名也没有 GPT 头。
+///
+/// 新建的 raw 磁盘是全零的稀疏文件，UEFI 从它启动必定失败。首次安装时
+/// 必须让安装介质排到磁盘前面，否则固件会先啃空盘，表现就是
+/// 「启动不了 / 永远进不了安装页面」。
+///
+/// 只读文件头部判断，40GB 的盘也只要几 KB IO，不扫全盘。
+fn disk_is_empty(path: &str) -> bool {
+    use std::io::Read;
+    let mut file = match std::fs::File::open(path) {
+        Ok(file) => file,
+        // 读不到就当作空盘：让安装介质优先，这个方向不会比啃空盘更糟。
+        Err(_) => return true,
+    };
+    let mut head = [0u8; 1024];
+    let read = match file.read(&mut head) {
+        Ok(n) => n,
+        Err(_) => return true,
+    };
+    if read < 512 {
+        return true;
+    }
+    // MBR 结束标志 0x55AA。
+    if head[510] == 0x55 && head[511] == 0xAA {
+        return false;
+    }
+    // GPT 头签名 "EFI PART"（位于 LBA1，即偏移 512）。
+    if read >= 520 && &head[512..520] == b"EFI PART" {
+        return false;
+    }
+    true
+}
+
+/// 实际生效的启动顺序。
+///
+/// 与 `spec.boot_order` 唯一的差别：系统盘还是空的、且确实挂了安装介质时，
+/// 把 cdrom 顶到最前面。用户配置的 ["disk","cdrom","net"] 在空盘阶段会让
+/// 固件先啃空盘，安装界面永远出不来。
+///
+/// 装完系统后磁盘有了分区表，这条规则自动失效，顺序回到用户配置——
+/// Windows 安装第二阶段本就该从硬盘继续，正好对上。
+fn effective_boot_order(spec: &VmSpec) -> Vec<String> {
+    let mut order = spec.boot_order.clone();
+    let has_installer = spec
+        .installer_path
+        .as_deref()
+        .map(|path| !path.trim().is_empty())
+        .unwrap_or(false);
+    if !has_installer || !disk_is_empty(&spec.disk_path) {
+        return order;
+    }
+    match order.iter().position(|entry| entry == BOOT_CDROM) {
+        Some(0) => {}
+        Some(position) => {
+            order.remove(position);
+            order.insert(0, BOOT_CDROM.to_string());
+        }
+        // 用户没把 cdrom 排进启动顺序，但确实挂了安装介质：补上并保证优先，
+        // 否则 ISO 拿不到 bootindex，固件仍可能先啃空盘。
+        None => order.insert(0, BOOT_CDROM.to_string()),
+    }
+    order
 }
 
 /// 常见 OVMF/AAVMF 固件位置（尽力而为；找不到会让用户手动指定）。
@@ -1222,5 +1333,110 @@ mod build_args_probe_tests {
             "clean installer path expected: {}",
             joined
         );
+    }
+
+    // 复现用户报的「启动不了 / 进不了安装页面」：bootOrder 是 [disk, cdrom, net]，
+    // 而系统盘是全新空盘 —— UEFI 先啃空盘，安装界面永远出不来。
+    // 空盘 + 挂了安装介质时，cdrom 必须顶到最前。
+    #[test]
+    fn empty_disk_promotes_installer_ahead_of_disk() {
+        let spec = VmSpec {
+            id: "vm-boot".to_string(),
+            name: "boot".to_string(),
+            os: GuestOs::Windows,
+            arch: "x86_64".to_string(),
+            cpus: 2,
+            memory_mb: 2048,
+            // 路径不存在 => 视为空盘
+            disk_path: "C:/vm/definitely-missing.raw".to_string(),
+            disk_size_gb: 40,
+            installer_path: Some("C:/iso/probe.iso".to_string()),
+            firmware: "uefi".to_string(),
+            firmware_path: None,
+            driver_iso: None,
+            virtiofsd_path: None,
+            network: NetworkMode::Nat,
+            network_iface: None,
+            boot_order: vec![
+                BOOT_DISK.to_string(),
+                BOOT_CDROM.to_string(),
+                BOOT_NET.to_string(),
+            ],
+            usb_media: None,
+            port_forwards: Vec::new(),
+            shared_dirs: Vec::new(),
+            clipboard: true,
+            auto_resize: true,
+            audio: true,
+            rosetta: false,
+            display_width: 1280,
+            display_height: 800,
+            notes: String::new(),
+            created_at: 0,
+        };
+        let order = effective_boot_order(&spec);
+        assert_eq!(order[0], BOOT_CDROM, "空盘时安装介质必须最先: {:?}", order);
+        let cdrom = boot_index(&spec, BOOT_CDROM).expect("cdrom 应有 bootindex");
+        let disk = boot_index(&spec, BOOT_DISK).expect("disk 应有 bootindex");
+        assert!(
+            cdrom < disk,
+            "cdrom bootindex({}) 必须小于 disk({})",
+            cdrom,
+            disk
+        );
+    }
+
+    // 装完系统后磁盘有了分区表，上一条规则要自动失效、回到用户配置 ——
+    // Windows 安装第二阶段本就该从硬盘继续。
+    #[test]
+    fn partitioned_disk_keeps_user_boot_order() {
+        let dir = std::env::temp_dir().join("otools-vm-boot-order-test");
+        let _ = std::fs::create_dir_all(&dir);
+        let path = dir.join("disk.raw");
+        let mut buf = vec![0u8; 512];
+        buf[510] = 0x55;
+        buf[511] = 0xAA; // MBR 结束标志 => 非空盘
+        std::fs::write(&path, &buf).expect("写入临时磁盘镜像");
+
+        let spec = VmSpec {
+            id: "vm-boot2".to_string(),
+            name: "boot2".to_string(),
+            os: GuestOs::Windows,
+            arch: "x86_64".to_string(),
+            cpus: 2,
+            memory_mb: 2048,
+            disk_path: path.to_string_lossy().to_string(),
+            disk_size_gb: 40,
+            installer_path: Some("C:/iso/probe.iso".to_string()),
+            firmware: "uefi".to_string(),
+            firmware_path: None,
+            driver_iso: None,
+            virtiofsd_path: None,
+            network: NetworkMode::Nat,
+            network_iface: None,
+            boot_order: vec![
+                BOOT_DISK.to_string(),
+                BOOT_CDROM.to_string(),
+                BOOT_NET.to_string(),
+            ],
+            usb_media: None,
+            port_forwards: Vec::new(),
+            shared_dirs: Vec::new(),
+            clipboard: true,
+            auto_resize: true,
+            audio: true,
+            rosetta: false,
+            display_width: 1280,
+            display_height: 800,
+            notes: String::new(),
+            created_at: 0,
+        };
+        let order = effective_boot_order(&spec);
+        assert_eq!(
+            order[0], BOOT_DISK,
+            "磁盘已分区时应回到用户配置: {:?}",
+            order
+        );
+        let _ = std::fs::remove_file(&path);
     }
 }
