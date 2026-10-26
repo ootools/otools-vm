@@ -601,11 +601,21 @@ impl QemuEngine {
     /// Windows 优先系统虚拟化平台 WHPX（Windows Hypervisor Platform），拿不到时
     /// 回落到 TCG 软件模拟而不是启动失败——没开「Windows Hyper-V 平台」的用户至少能跑起来。
     /// macOS 用 HVF，Linux 用 KVM；它们也都会在没有硬件虚拟化时由 QEMU 自己退回 TCG。
-    fn accelerator() -> &'static str {
+    /// 加速后端。
+    ///
+    /// Windows 上可被 `spec.accelerator` 覆盖（auto / whpx / tcg）：用于排查 WHPX
+    /// 对键盘中断的模拟缺陷——强制 `tcg` 能绕开 WHPX 软件层面复现/规避。其余平台
+    /// 忽略覆盖，走各自默认的 hvf / kvm（macOS 用 HVF，Linux 用 KVM）。
+    fn accelerator(spec: &VmSpec) -> &'static str {
         if cfg!(target_os = "macos") {
             "hvf"
         } else if cfg!(target_os = "windows") {
-            "whpx:tcg"
+            match spec.accelerator.as_str() {
+                "whpx" => "whpx",
+                "tcg" => "tcg",
+                // auto 与未知值都回落到默认组合：优先 WHPX，拿不到再 TCG。
+                _ => "whpx:tcg",
+            }
         } else {
             "kvm"
         }
@@ -637,7 +647,7 @@ impl QemuEngine {
         args.push("-name".into());
         args.push(spec.name.clone());
         args.push("-machine".into());
-        args.push(format!("{},accel={}", Self::machine_type(), Self::accelerator()));
+        args.push(format!("{},accel={}", Self::machine_type(), Self::accelerator(spec)));
         if cfg!(target_arch = "aarch64") {
             args.push("-cpu".into());
             args.push("host".into());

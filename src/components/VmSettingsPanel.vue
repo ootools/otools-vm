@@ -36,6 +36,8 @@ const form = reactive<{
   firmware: string;
   firmwarePath: string;
   driverIso: string;
+  /** 加速器覆盖：auto（默认）/ whpx / tcg，仅 Windows 上的 QEMU 生效。 */
+  accelerator: string;
   virtiofsdPath: string;
   network: NetworkMode;
   networkIface: string;
@@ -56,6 +58,7 @@ const form = reactive<{
   firmware: 'bios',
   firmwarePath: '',
   driverIso: '',
+  accelerator: 'auto',
   virtiofsdPath: '',
   network: 'nat',
   networkIface: '',
@@ -123,6 +126,7 @@ watch(
     form.firmware = vm.firmware ?? 'bios';
     form.firmwarePath = vm.firmwarePath ?? '';
     form.driverIso = vm.driverIso ?? '';
+    form.accelerator = vm.accelerator ?? 'auto';
     form.virtiofsdPath = vm.virtiofsdPath ?? '';
     form.network = vm.network ?? 'nat';
     form.networkIface = vm.networkIface ?? '';
@@ -153,6 +157,7 @@ const save = async (): Promise<void> => {
     firmware: form.firmware,
     firmwarePath: form.firmwarePath || null,
     driverIso: form.driverIso || null,
+    accelerator: form.accelerator,
     virtiofsdPath: form.virtiofsdPath || null,
     network: form.network,
     networkIface: form.networkIface || null,
@@ -405,6 +410,15 @@ const revealDisk = (): void => {
             <label>{{ t('vm.create.driverIso') }}</label>
             <el-input v-model="form.driverIso" size="small" :placeholder="t('vm.create.installerNone')" />
             <p class="vm-settings-hint">{{ t('vm.create.driverIsoHint') }}</p>
+          </div>
+          <div v-if="host?.os === 'windows'" class="vm-settings-field">
+            <label>{{ t('vm.settings.accelerator') }}</label>
+            <el-radio-group v-model="form.accelerator" size="small">
+              <el-radio-button value="auto">{{ t('vm.settings.accelAuto') }}</el-radio-button>
+              <el-radio-button value="whpx">{{ t('vm.settings.accelWhpx') }}</el-radio-button>
+              <el-radio-button value="tcg">{{ t('vm.settings.accelTcg') }}</el-radio-button>
+            </el-radio-group>
+            <p class="vm-settings-hint">{{ t('vm.settings.accelHint') }}</p>
           </div>
         </section>
 

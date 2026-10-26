@@ -223,6 +223,10 @@ fn cmd_create(payload: &Value) -> Result<Value, String> {
             .unwrap_or_else(|| "bios".to_string()),
         firmware_path: input.firmware_path.filter(|path| !path.trim().is_empty()),
         driver_iso: input.driver_iso.filter(|path| !path.trim().is_empty()),
+        accelerator: input
+            .accelerator
+            .filter(|value| !value.trim().is_empty())
+            .unwrap_or_else(|| "auto".to_string()),
         virtiofsd_path: input.virtiofsd_path.filter(|path| !path.trim().is_empty()),
         network: input.network.unwrap_or_default(),
         network_iface: input
@@ -345,6 +349,12 @@ fn cmd_update(payload: &Value) -> Result<Value, String> {
     }
     if let Some(value) = input.notes {
         spec.notes = value;
+    }
+    if let Some(value) = input.accelerator.as_ref() {
+        let trimmed = value.trim().to_string();
+        if !trimmed.is_empty() {
+            spec.accelerator = trimmed;
+        }
     }
     spec.validate()?;
 

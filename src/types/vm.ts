@@ -79,6 +79,11 @@ export interface VmSpec {
   firmwarePath: string | null;
   /** VirtIO 驱动 ISO 路径（virtio-win 等），Windows 安装「加载驱动」用。 */
   driverIso: string | null;
+  /**
+   * 加速器覆盖：auto（默认）/ whpx / tcg。仅 Windows 上的 QEMU 后端生效。
+   * 个别机器 WHPX 对键盘中断模拟有缺陷时，强制 tcg 可绕开以复测定位。
+   */
+  accelerator: string;
   /** virtiofsd 可执行文件路径；留空按常见安装位置自动探测。仅 virtio-fs 协议需要。 */
   virtiofsdPath: string | null;
   network: NetworkMode;
@@ -298,6 +303,8 @@ export interface VmCreateInput {
   firmware?: string;
   firmwarePath?: string | null;
   driverIso?: string | null;
+  /** 加速器覆盖：auto（默认）/ whpx / tcg。仅 Windows 上的 QEMU 生效。 */
+  accelerator?: string;
   virtiofsdPath?: string | null;
   bootOrder?: string[];
   usbMedia?: string | null;
@@ -334,6 +341,8 @@ export interface VmUpdateInput {
   firmware?: string;
   firmwarePath?: string | null;
   driverIso?: string | null;
+  /** 加速器覆盖：auto（默认）/ whpx / tcg。仅 Windows 上的 QEMU 生效。 */
+  accelerator?: string;
   virtiofsdPath?: string | null;
   bootOrder?: string[];
   usbMedia?: string | null;

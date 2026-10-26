@@ -201,6 +201,15 @@ pub struct VmSpec {
     /// Windows 安装时经「加载驱动」识别 virtio 磁盘/网卡。
     #[serde(default)]
     pub driver_iso: Option<String>,
+    /// 加速器覆盖（仅 Windows 上的 QEMU 后端生效）。
+    ///
+    /// 默认 `auto` = `whpx:tcg`（优先 WHPX 硬件虚拟化，拿不到回落 TCG 软件模拟）。
+    /// 个别机器 WHPX 对 PS/2 键盘中断的模拟有缺陷，会导致客户机收不到按键——
+    /// 表现为安装 ISO 的 "Press any key" 提示顶不掉、甚至真实键盘在客户机里也打
+    /// 不了字。`whpx` / `tcg` 用于复测定位：若切到 `tcg` 后安装能正常进入，说明是
+    /// WHPX 的问题，而非 sendkey 或 ISO 本身。macOS（hvf）/ Linux（kvm）忽略此字段。
+    #[serde(default = "default_accelerator")]
+    pub accelerator: String,
     /// virtiofsd 可执行文件路径；留空则按常见安装位置自动探测。
     /// 仅在共享目录使用 `virtiofs` 协议时有意义。
     #[serde(default)]
@@ -254,6 +263,9 @@ fn default_arch() -> String {
 fn default_firmware() -> String {
     "bios".to_string()
 }
+fn default_accelerator() -> String {
+    "auto".to_string()
+}
 fn default_protocol() -> String {
     SHARED_PROTOCOL_9P.to_string()
 }
@@ -306,6 +318,12 @@ impl VmSpec {
         }
         if self.firmware != "bios" && self.firmware != "uefi" {
             return Err(format!("未知固件类型：{}（应为 bios 或 uefi）", self.firmware));
+        }
+        if self.accelerator != "auto" && self.accelerator != "whpx" && self.accelerator != "tcg" {
+            return Err(format!(
+                "未知加速器：{}（应为 auto / whpx / tcg）",
+                self.accelerator
+            ));
         }
         // 桥接 / 仅主机都要挂到一张具体的宿主网卡上，没指定等于配了个空网卡。
         if self.network.needs_interface()
@@ -623,6 +641,9 @@ pub struct VmCreateInput {
     pub firmware_path: Option<String>,
     #[serde(default)]
     pub driver_iso: Option<String>,
+    /// 加速器覆盖：auto（默认）/ whpx / tcg。仅 Windows 上的 QEMU 生效。
+    #[serde(default)]
+    pub accelerator: Option<String>,
     #[serde(default)]
     pub virtiofsd_path: Option<String>,
     #[serde(default)]
@@ -672,6 +693,9 @@ pub struct VmUpdateInput {
     pub firmware_path: Option<String>,
     #[serde(default)]
     pub driver_iso: Option<String>,
+    /// 加速器覆盖：auto（默认）/ whpx / tcg。仅 Windows 上的 QEMU 生效。
+    #[serde(default)]
+    pub accelerator: Option<String>,
     #[serde(default)]
     pub virtiofsd_path: Option<String>,
     #[serde(default)]
