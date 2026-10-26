@@ -629,6 +629,18 @@ impl QemuEngine {
         }
     }
 
+    /// WHPX 下给 Windows 客户机的 CPU 模型：在默认 `qemu64` 基础上叠加 Hyper-V
+    /// 启发式（enlightenments），让客户机改用合成中断 / 虚拟 APIC 路径（SynIC /
+    /// VP assist），规避 WHPX 对模拟 APIC 中断投递的缺陷（vm.log:
+    /// `Ignoring request for interrupt vector 0`）。这与 VMware / 真 Hyper-V 把
+    /// hypervisor 接口暴露给客户机的做法一致，键盘 IRQ1 才能正常投递。
+    ///
+    /// 仍以 `qemu64` 为基（与「不写 -cpu」时的默认行为等价），只增量叠加 hv-*，
+    /// 不引入新的 CPU 特性依赖，回归风险最低。
+    fn whpx_cpu_model() -> &'static str {
+        "qemu64,hv-relaxed,hv-vapic,hv-spinlocks=0x1fff,hv-runtime,hv-vpindex,hv-synic,hv-stimer,hv-reset,hv-frequencies"
+    }
+
     /// 音频后端：必须按宿主平台选，否则 QEMU 会因不认识的后端而启动失败。
     ///
     /// 旧实现硬编码 `coreaudio`（macOS 专属），在 Windows / Linux 上直接崩启动。
@@ -651,6 +663,18 @@ impl QemuEngine {
         if cfg!(target_arch = "aarch64") {
             args.push("-cpu".into());
             args.push("host".into());
+        } else if cfg!(target_os = "windows") && cfg!(target_arch = "x86_64") {
+            // WHPX 下必须把 Hyper-V 启发式暴露给客户机：否则 Windows 走模拟 APIC，
+            // 键盘中断(IRQ1)在 WHPX 里投递有缺陷，ISO 启动的「按任意键」提示收不到
+            // 按键、5 秒超时掉 PXE，且 HMP sendkey 同样无效（sendkey 不经过窗口，
+            // 证明是中断层而非焦点问题）。暴露 hv-* 后客户机改走合成中断路径，
+            // 键盘恢复正常且仍是 WHPX 满速。仅当加速器含 whpx 时叠加；强制 tcg
+            // 复测路径下不加（避免客户机误以为跑在 hypervisor 上）。
+            let accel = Self::accelerator(spec);
+            if accel.contains("whpx") {
+                args.push("-cpu".into());
+                args.push(Self::whpx_cpu_model().into());
+            }
         }
         // UEFI 固件（OVMF）：Windows 11 等需要；仅在解析到路径时启用。
         //
