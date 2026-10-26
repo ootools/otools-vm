@@ -771,8 +771,12 @@ impl QemuEngine {
         // 显示与输入
         args.push("-device".into());
         args.push("virtio-gpu-pci".into());
-        args.push("-device".into());
-        args.push("usb-kbd".into());
+        // 键盘用机器自带的 PS/2（i8042）键盘，而不是 usb-kbd：HMP `sendkey` 对 USB
+        // 键盘的注入在 QEMU 里不可靠——实测 90 次 sendkey 全部「送达」成功（monitor
+        // 返回 ok），但 Windows bootmgr 的 "Press any key" 提示毫无反应，客户机照旧
+        // 卡在 DVD Time out → PXE。改用 PS/2 键盘后 HMP 注入能被 OVMF / bootmgr 稳定
+        // 读取，自动按键顶掉提示才真正生效。q35 机器默认带 i8042 PS/2 键盘，无需额外加。
+        // 鼠标保留 usb-tablet：绝对坐标对缩放后的内嵌窗口定位更准（PS/2 鼠标是相对坐标）。
         args.push("-device".into());
         args.push("usb-tablet".into());
         args.push("-device".into());
@@ -1293,18 +1297,19 @@ mod build_args_probe_tests {
         let joined = args.join(" ");
         println!("[PROBE build_args] {}", joined);
         assert!(joined.contains("qemu-xhci"), "missing qemu-xhci in: {}", joined);
-        assert!(joined.contains("usb-kbd"), "missing usb-kbd in: {}", joined);
+        // 键盘不再用 usb-kbd（HMP sendkey 对 USB 键盘不可靠），改用机器默认 PS/2 键盘，
+        // 命令行里不应再出现 usb-kbd。
+        assert!(!joined.contains("usb-kbd"), "should not use usb-kbd: {}", joined);
         assert!(joined.contains("usb-tablet"), "missing usb-tablet in: {}", joined);
         assert!(
             joined.contains("virtio-gpu-pci"),
             "missing virtio-gpu-pci in: {}",
             joined
         );
-        // qemu-xhci 必须在 usb-kbd / usb-tablet 之前，否则仍会 "No 'usb-bus' bus found"。
+        // qemu-xhci 必须在 usb-tablet 之前，否则仍会 "No 'usb-bus' bus found"。
         let xhci = joined.find("qemu-xhci").unwrap();
-        let kbd = joined.find("usb-kbd").unwrap();
         let tablet = joined.find("usb-tablet").unwrap();
-        assert!(xhci < kbd && xhci < tablet, "xhci must precede usb devices");
+        assert!(xhci < tablet, "xhci must precede usb devices");
     }
 
     // 复现「WW11」虚拟机的 bug：installerPath 存成了 "\"D:\\foo.iso\""，
