@@ -1300,6 +1300,7 @@ mod build_args_probe_tests {
             display_width: 1280,
             display_height: 800,
             notes: String::new(),
+            accelerator: "auto".to_string(),
             created_at: 0,
         };
         let engine = QemuEngine::create_or_noop("probe".into());
@@ -1354,6 +1355,7 @@ mod build_args_probe_tests {
             display_width: 1280,
             display_height: 800,
             notes: String::new(),
+            accelerator: "auto".to_string(),
             created_at: 0,
         };
         let engine = QemuEngine::create_or_noop("quote".into());
@@ -1405,6 +1407,7 @@ mod build_args_probe_tests {
             display_width: 1280,
             display_height: 800,
             notes: String::new(),
+            accelerator: "auto".to_string(),
             created_at: 0,
         };
         let order = effective_boot_order(&spec);
@@ -1462,6 +1465,7 @@ mod build_args_probe_tests {
             display_width: 1280,
             display_height: 800,
             notes: String::new(),
+            accelerator: "auto".to_string(),
             created_at: 0,
         };
         let order = effective_boot_order(&spec);

@@ -1366,6 +1366,7 @@ mod tests {
             display_width: 1280,
             display_height: 800,
             notes: String::new(),
+            accelerator: "auto".to_string(),
             created_at: 0,
         }
     }
