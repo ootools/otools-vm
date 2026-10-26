@@ -658,19 +658,27 @@ impl QemuEngine {
         let mut args: Vec<String> = Vec::new();
         args.push("-name".into());
         args.push(spec.name.clone());
+        let accel = Self::accelerator(spec);
+        let mut machine = format!("{},accel={}", Self::machine_type(), accel);
+        // WHPX 下把中断控制器交给 QEMU 软件模拟（kernel-irqchip=off），绕过 WHPX
+        // 内核态对 legacy PIC / PS/2 键盘中断(IRQ1)的注入缺陷（vm.log 持续
+        // "Ignoring request for interrupt vector 0"），让 OVMF 固件阶段的
+        // "Press any key" 提示能收到按键；vCPU 仍由 WHPX 硬件加速，不是 TCG 慢速。
+        // split 模式 WHPX 不支持（实测报错），故用 off。
+        if accel.contains("whpx") {
+            machine.push_str(",kernel-irqchip=off");
+        }
         args.push("-machine".into());
-        args.push(format!("{},accel={}", Self::machine_type(), Self::accelerator(spec)));
+        args.push(machine);
         if cfg!(target_arch = "aarch64") {
             args.push("-cpu".into());
             args.push("host".into());
         } else if cfg!(target_os = "windows") && cfg!(target_arch = "x86_64") {
-            // WHPX 下必须把 Hyper-V 启发式暴露给客户机：否则 Windows 走模拟 APIC，
-            // 键盘中断(IRQ1)在 WHPX 里投递有缺陷，ISO 启动的「按任意键」提示收不到
-            // 按键、5 秒超时掉 PXE，且 HMP sendkey 同样无效（sendkey 不经过窗口，
-            // 证明是中断层而非焦点问题）。暴露 hv-* 后客户机改走合成中断路径，
-            // 键盘恢复正常且仍是 WHPX 满速。仅当加速器含 whpx 时叠加；强制 tcg
-            // 复测路径下不加（避免客户机误以为跑在 hypervisor 上）。
-            let accel = Self::accelerator(spec);
+            // WHPX 下把 Hyper-V 启发式暴露给客户机：让客户机 OS 走合成中断/SynIC
+            // 路径（与 VMware/真 Hyper-V 一致）。固件阶段的 "Press any key" 提示
+            // 走 legacy PS/2 + PIC，已由上面的 kernel-irqchip=off（软件模拟中断
+            // 控制器）覆盖，hv-* 主要改善进入客户机 OS 后的中断性能。仅当加速器
+            // 含 whpx 时叠加；强制 tcg 复测路径下不加。
             if accel.contains("whpx") {
                 args.push("-cpu".into());
                 args.push(Self::whpx_cpu_model().into());
