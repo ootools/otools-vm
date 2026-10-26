@@ -107,22 +107,40 @@ fn spawn_boot_key_helper(monitor_port: u16) {
         return;
     }
     std::thread::spawn(move || {
-        // 覆盖「固件初始化 → 读 ISO → 弹出 Press any key」的整段时间。
-        // 实测 OVMF 加 Windows ISO 常常要十几秒才走到提示，原来只发 6 秒
-        // 会整个错过窗口，表现同样是「启动不了 / 进不了安装页面」。
-        // 这里发满约 15 秒（25 × 600ms），覆盖到提示出现并被顶掉为止。
-        for _ in 0..25 {
-            // monitor 刚起来可能还没监听；send_monitor_command 自带重试。
-            send_monitor_command(monitor_port, "sendkey ret\n");
-            std::thread::sleep(std::time::Duration::from_millis(600));
+        // Windows 安装 ISO 的 UEFI 启动会卡在 "Press any key to boot from CD or DVD"
+        // 5 秒提示，不按键就掉 PXE。要在提示出现的窗口内注入 sendkey。
+        //
+        // 实测 5GB 的 Win11 LTSC ISO 在 OVMF 里从固件初始化、读 ISO、到 bootmgr
+        // 弹出提示常常要十几到几十秒（首次读盘还受系统缓存影响更慢）。原来只发
+        // 15 秒会整段错过窗口，表现就是「进不了安装页面」。
+        //
+        // 拉长到约 45 秒、每 500ms 一发，并在头 1 秒快速塞几发以防提示出现得极早；
+        // 落在提示之后的按键只是进客户机的一记无害输入——安装交互首屏（语言选择）
+        // 通常在启动 60 秒后才出现，45 秒窗口不会误触「下一步」。
+        let mut delivered = 0u32;
+        for _ in 0..5 {
+            if send_monitor_command(monitor_port, "sendkey ret\n") {
+                delivered += 1;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(150));
         }
-        trace_boot_key(monitor_port);
+        for _ in 0..85 {
+            if send_monitor_command(monitor_port, "sendkey ret\n") {
+                delivered += 1;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(500));
+        }
+        trace_boot_key(monitor_port, delivered);
     });
 }
 
-/// 仅记录一次调试信息，确认 boot key 助手已派发（不依赖 stderr 可见性）。
-fn trace_boot_key(port: u16) {
-    eprintln!("[vm] boot key 助手已完成（monitor:{port}），用于顶掉光盘启动提示");
+/// 记一条诊断：确认 boot key 助手派发并统计 monitor 注入成功次数（落 embed.log，
+/// 不依赖 stderr 可见性），便于事后核实 sendkey 是否真正送达客户机键盘队列。
+fn trace_boot_key(port: u16, delivered: u32) {
+    eprintln!("[vm] boot key 助手完成（monitor:{port}，送达 {delivered} 次）");
+    crate::engine::qemu::embed::trace(&format!(
+        "boot key 助手完成 monitor:{port} 送达 {delivered} 次"
+    ));
 }
 
 /// 释放 QEMU 对鼠标/键盘的独占（SDL grab）。

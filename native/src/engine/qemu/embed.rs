@@ -67,7 +67,7 @@ use super::super::ViewRect;
 /// 挂没挂上」这类问题只能靠现场证据定位，光靠猜会反复打转（实测踩过：
 /// 顶层枚举看不到窗口，既可能是没窗口、也可能是已经被挂成了子窗口）。
 /// 所以落文件，事后随时可读。写失败一律忽略——诊断不能影响功能。
-fn trace(line: &str) {
+pub(crate) fn trace(line: &str) {
     let Ok(mut file) = std::fs::OpenOptions::new()
         .create(true)
         .append(true)
