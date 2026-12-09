@@ -17,6 +17,7 @@ pub mod paths;
 pub mod pick;
 pub mod process;
 pub mod settings;
+mod space_migration;
 pub mod store;
 
 use std::sync::Arc;
@@ -1204,6 +1205,15 @@ fn invoke_impl(input: &[u8]) -> Result<Value, String> {
         .and_then(|value| value.as_str())
         .unwrap_or_default()
         .to_string();
+    // 宿主统一数据空间：首次拿到新根时把 legacy 数据整树迁移过去，
+    // 并让所有路径解析走新根。独立 APP 模式不注入 pluginDataDir，保持 legacy。
+    if let Some(root) = parsed.get("pluginDataDir").and_then(Value::as_str) {
+        if !root.is_empty() && std::path::Path::new(root).is_absolute() {
+            let path = std::path::Path::new(root);
+            space_migration::migrate("otools-vm", path);
+            paths::set_data_dir_override(path);
+        }
+    }
     let payload = parsed.get("payload").cloned().unwrap_or(Value::Null);
     dispatch(&method, payload)
 }

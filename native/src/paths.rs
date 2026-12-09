@@ -13,8 +13,27 @@ fn home_dir() -> PathBuf {
         .unwrap_or_else(|| PathBuf::from("."))
 }
 
-/// `~/.otools/local/vm`
+/// 宿主统一数据空间根覆盖（native 插件在 invoke 时注入，见 lib.rs）。
+/// 独立 APP 模式不注入，仍用下面的 legacy 路径。
+const DATA_DIR_OVERRIDE: &str = "OTOOLS_VM_DATA_DIR";
+
+/// 设置宿主数据根覆盖（进程内Once，重复设置以首次为准）。
+pub fn set_data_dir_override(path: &std::path::Path) {
+    if let Ok(value) = std::env::var(DATA_DIR_OVERRIDE) {
+        if !value.is_empty() {
+            return;
+        }
+    }
+    std::env::set_var(DATA_DIR_OVERRIDE, path);
+}
+
+/// 数据根：宿主注入的统一空间根优先，否则 legacy `~/.otools/local/vm`。
 pub fn vm_root_dir() -> PathBuf {
+    if let Ok(value) = std::env::var(DATA_DIR_OVERRIDE) {
+        if !value.is_empty() {
+            return PathBuf::from(value);
+        }
+    }
     home_dir()
         .join(OTOOLS_DIR)
         .join(OTOOLS_LOCAL_DATA_DIR)
