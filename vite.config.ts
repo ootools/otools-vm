@@ -82,11 +82,20 @@ const sdkAlias: Record<string, string> = sdkSrcDir
  */
 function sdkDialogFallback(): Plugin {
   const modules: Record<string, string> = {
+    // 必须与 vendor/otools-plugin-sdk/src/dialog.ts 的导出面一致：
+    // 少一个具名导出，rollup 会在 CI（无 vendor、走兜底）直接报
+    // `"pickDirectory" is not exported by ...`，而 vue-tsc 被 vite-env.d.ts
+    // 的 ambient 声明遮住，本地只跑 vue-tsc 会漏掉。
     'otools-plugin-sdk/dialog': `export const open = async () => null;
 export const save = async () => null;
 export const message = async () => {};
 export const confirm = async () => false;
 export const ask = async () => false;
+export const pickDirectory = async () => null;
+export const pickFile = async () => null;
+export const pickFiles = async () => [];
+export const pickZipFile = async () => null;
+export const saveFile = async () => null;
 `,
     'otools-plugin-sdk/host-file-tree': `export const browseHostDir = async () => { throw new Error('host-tree unavailable'); };
 export const listHostDir = async () => [];
