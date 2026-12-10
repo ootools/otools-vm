@@ -801,7 +801,7 @@ fn cmd_hcs_status() -> Result<Value, String> {
         "needsElevation": false,
         "elevated": false,
         "inHyperVAdmins": false,
-        "reason": engine::hcs::unsupported_reason(),
+        "reason": "HCS 只在 Windows 上可用",
         "version": "",
     }))
 }

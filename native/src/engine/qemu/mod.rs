@@ -138,9 +138,12 @@ fn spawn_boot_key_helper(monitor_port: u16) {
 /// 不依赖 stderr 可见性），便于事后核实 sendkey 是否真正送达客户机键盘队列。
 fn trace_boot_key(port: u16, delivered: u32) {
     eprintln!("[vm] boot key 助手完成（monitor:{port}，送达 {delivered} 次）");
+    #[cfg(target_os = "windows")]
     crate::engine::qemu::embed::trace(&format!(
         "boot key 助手完成 monitor:{port} 送达 {delivered} 次"
     ));
+    #[cfg(not(target_os = "windows"))]
+    let _ = (port, delivered);
 }
 
 /// 释放 QEMU 对鼠标/键盘的独占（SDL grab）。
