@@ -9,6 +9,12 @@ publish = false
 crate-type = ["cdylib", "rlib"]
 name = "otools_vm_native"
 
+# 手动调试探针依赖平台专属 API（Windows HCS/os::windows 等），跨平台 CI 无法编译。
+# 默认关闭；仅 `cargo run --features dev-probes --example <name>` 时启用。
+[features]
+default = []
+dev-probes = []
+
 [dependencies]
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
@@ -52,3 +58,34 @@ windows-sys = { version = "0.61.2", features = [
 # 若 release profile 设成 abort，宿主会整体被杀（见主仓 ot-plugin-ffi 的说明）。
 [profile.release]
 panic = "unwind"
+
+# 手动调试探针：仅在开发时显式 `cargo run --example <name>` 使用。
+# 这些探针依赖平台专属 API（Windows HCS/os::windows 等），跨平台 CI 无法编译；
+# 它们不参与发布产物，故从 `cargo test` 的 example 编译中排除。
+[[example]]
+name = "embed_e2e"
+required-features = ["dev-probes"]
+[[example]]
+name = "embed_probe"
+required-features = ["dev-probes"]
+[[example]]
+name = "no_console_probe"
+required-features = ["dev-probes"]
+[[example]]
+name = "probe_gl"
+required-features = ["dev-probes"]
+[[example]]
+name = "probe_gl_diag"
+required-features = ["dev-probes"]
+[[example]]
+name = "probe_hcs"
+required-features = ["dev-probes"]
+[[example]]
+name = "probe_hcs_e2e"
+required-features = ["dev-probes"]
+[[example]]
+name = "probe_hcs_symbols"
+required-features = ["dev-probes"]
+[[example]]
+name = "probe_qemu"
+required-features = ["dev-probes"]

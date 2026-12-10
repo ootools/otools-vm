@@ -16,15 +16,7 @@
     "types": ["vite/client", "node"],
     "baseUrl": ".",
     "paths": {
-      "@/*": ["src/*"],
-      "otools-plugin-sdk/dialog": [
-        "../otools/vendor/otools-plugin-sdk/src/dialog.ts",
-        "vendor/otools-plugin-sdk/src/dialog.ts"
-      ],
-      "otools-plugin-sdk/host-file-tree": [
-        "../otools/vendor/otools-plugin-sdk/src/host-file-tree.ts",
-        "vendor/otools-plugin-sdk/src/host-file-tree.ts"
-      ]
+      "@/*": ["src/*"]
     }
   },
   "include": ["src/**/*.ts", "src/**/*.d.ts", "src/**/*.vue", "vite.config.ts"]
